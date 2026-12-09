@@ -1,0 +1,7 @@
+streamlit
+google-genai
+requests
+pandas
+openpyxl
+beautifulsoup4
+lxml
