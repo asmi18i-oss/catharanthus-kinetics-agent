@@ -31,11 +31,11 @@ html, body, [class*="css"] {
 
 .hero-container {
     background: linear-gradient(135deg, #06141b 0%, #0b2532 50%, #113946 100%);
-    border: 1px solid rgba(0, 245, 212, 0.28);
+    border: 1px solid rgba(0, 245, 212, 0.35);
     border-radius: 16px;
     padding: 24px 28px;
     margin-bottom: 20px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
     display: flex;
     align-items: center;
     gap: 20px;
@@ -44,8 +44,8 @@ html, body, [class*="css"] {
 
 .hero-badge {
     display: inline-block;
-    background: rgba(0, 245, 212, 0.12);
-    border: 1px solid rgba(0, 245, 212, 0.4);
+    background: rgba(0, 245, 212, 0.14);
+    border: 1px solid rgba(0, 245, 212, 0.45);
     color: #00f5d4;
     font-size: 0.72rem;
     font-weight: 700;
@@ -79,6 +79,7 @@ html, body, [class*="css"] {
 .rotating-emblem {
     animation: orbitSpin 8s infinite linear;
     flex-shrink: 0;
+    filter: drop-shadow(0 0 10px rgba(0, 245, 212, 0.45));
 }
 
 .enzyme-card {
@@ -146,23 +147,25 @@ div.stButton > button[kind="primary"] {
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 2. HERO HEADER
+# 2. HERO HEADER WITH 3D ROTATING LOGO
 # ---------------------------------------------------------
 st.markdown("""
 <div class="hero-container">
-    <svg class="rotating-emblem" width="66" height="66" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <svg class="rotating-emblem" width="70" height="70" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
         <defs>
             <linearGradient id="bioGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stop-color="#00F5D4"/>
-                <stop offset="100%" stop-color="#00BBF9"/>
+                <stop offset="50%" stop-color="#00BBF9"/>
+                <stop offset="100%" stop-color="#9B5DE5"/>
             </linearGradient>
         </defs>
-        <circle cx="32" cy="32" r="29" stroke="url(#bioGrad)" stroke-width="2.2" stroke-dasharray="6 4"/>
-        <path d="M20 13C20 26 44 26 44 32C44 38 20 38 20 51" stroke="#00F5D4" stroke-width="3" stroke-linecap="round"/>
-        <path d="M44 13C44 26 20 26 20 32C20 38 44 38 44 51" stroke="#00BBF9" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="32" cy="32" r="29" stroke="url(#bioGrad)" stroke-width="2.4" stroke-dasharray="6 4"/>
+        <circle cx="32" cy="32" r="23" stroke="rgba(0,245,212,0.25)" stroke-width="1"/>
+        <path d="M20 13C20 26 44 26 44 32C44 38 20 38 20 51" stroke="#00F5D4" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M44 13C44 26 20 26 20 32C20 38 44 38 44 51" stroke="#00BBF9" stroke-width="3.2" stroke-linecap="round"/>
         <line x1="22" y1="18" x2="42" y2="18" stroke="#90E0EF" stroke-width="2"/>
         <line x1="22" y1="46" x2="42" y2="46" stroke="#90E0EF" stroke-width="2"/>
-        <circle cx="32" cy="32" r="4.5" fill="#FFFFFF"/>
+        <circle cx="32" cy="32" r="4.8" fill="#FFFFFF"/>
     </svg>
     <div>
         <div class="hero-badge">2-STAGE DEEP INTERNAL LITERATURE &amp; PDF MINER</div>
@@ -294,7 +297,6 @@ def search_semantic_scholar(query_text, start_yr, end_yr, limit=50):
     return []
 
 def get_unpaywall_pdf_url(doi):
-    """Unpaywall API se free legal PDF link nikalta hai"""
     if not doi:
         return ""
     url = f"https://api.unpaywall.org/v2/{doi}?email=research@biokinetix.org"
@@ -309,7 +311,6 @@ def get_unpaywall_pdf_url(doi):
     return ""
 
 def read_pdf_from_url(pdf_url):
-    """Direct PDF download karke internally saare pages ka text padhta hai"""
     if not pdf_url:
         return ""
     try:
@@ -317,7 +318,7 @@ def read_pdf_from_url(pdf_url):
         if r.status_code == 200 and b"%PDF" in r.content[:1024]:
             reader = PdfReader(io.BytesIO(r.content))
             pages_text = []
-            for idx, page in enumerate(reader.pages[:25]):  # Max 25 pages
+            for idx, page in enumerate(reader.pages[:25]):
                 txt = page.extract_text() or ""
                 pages_text.append(f"\n--- PDF PAGE {idx+1} ---\n{txt}")
             return "".join(pages_text)[:45000]
@@ -326,8 +327,7 @@ def read_pdf_from_url(pdf_url):
     return ""
 
 def fetch_internal_full_text(pmcid, doi, s2_pdf_url):
-    """3-Layer Internal Paper Reader: XML -> Unpaywall PDF -> Semantic Scholar PDF"""
-    # Layer 1: Europe PMC Full-Text XML (Body + Results + Tables)
+    # Layer 1: Europe PMC Full-Text XML
     if pmcid:
         url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
         try:
@@ -484,11 +484,11 @@ with tab_mine:
                 with st.status(f"🔬 **{enz}**: Stage 1 (Title/Abstract Discovery) & Stage 2 (Internal Full-Text/PDF Scan)...", expanded=True) as status:
                     papers_map = {}
 
-                    # STAGE 1: Title & Abstract Discovery
+                    # STAGE 1: Title & Abstract Discovery (Europe PMC)
                     for q in cfg["epmc_queries"]:
                         for p in search_europe_pmc(q, year_range[0], year_range[1], limit=max_papers):
                             doi = (p.get("doi") or "").lower().strip()
-                            uid = doi if doi else (p.get("pmid") or p.get("title", "").lower().strip())
+                            uid = doi if doi else (p.get("pmid") or (p.get("title") or "").lower().strip())
                             if uid and uid not in papers_map:
                                 papers_map[uid] = {
                                     "title": p.get("title", "N/A"),
@@ -503,11 +503,12 @@ with tab_mine:
                                     "source_db": "Europe PMC / PubMed"
                                 }
 
+                    # STAGE 1: Title & Abstract Discovery (Semantic Scholar)
                     for sq in cfg["s2_queries"]:
                         for p in search_semantic_scholar(sq, year_range[0], year_range[1], limit=50):
                             ext = p.get("externalIds") or {}
                             doi = (ext.get("DOI") or "").lower().strip()
-                            uid = doi if doi else (p.get("title") or "").lower().strip())
+                            uid = doi if doi else (p.get("title") or "").lower().strip()
                             oa_pdf_obj = p.get("openAccessPdf") or {}
                             pdf_link = oa_pdf_obj.get("url") or ""
                             if uid and uid not in papers_map:
@@ -671,7 +672,7 @@ with tab_mine:
 # ---------------------------------------------------------
 with tab_pdf_upload:
     st.markdown("### 📄 Deep Internal PDF Scanner (For University / Paywalled PDFs)")
-    st.write("Agar koi paper paywall ke peeche locked hai, toh uska PDF yahan upload karein—agent internally har page aur table padh kar $V_{max}$, $k_{cat}$, aur $K_m$ nikal dega.")
+    st.write("Upload any locked/paywalled PDF here—the agent will read all internal pages and tables to extract $V_{max}$, $k_{cat}$, and $K_m$.")
 
     target_enz_pdf = st.selectbox("Select Enzyme in Uploaded PDFs", ["SGD", "T3O", "T3R"])
     uploaded_pdfs = st.file_uploader("Upload Research Paper PDFs", type=["pdf"], accept_multiple_files=True)
