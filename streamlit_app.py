@@ -216,13 +216,13 @@ div.stButton > button[kind="primary"] {
 # ---------------------------------------------------------
 # 2. PERSISTENT SQLITE STORAGE
 # ---------------------------------------------------------
-DB_PATH = "biokinetix_final_v4.db"
+DB_PATH = "biokinetix_final_v5.db"
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute("""
-        CREATE TABLE IF NOT EXISTS kinetics_store_v4 (
+        CREATE TABLE IF NOT EXISTS kinetics_store_v5 (
             enzyme_code TEXT PRIMARY KEY,
             kinetics_json TEXT,
             papers_json TEXT,
@@ -239,7 +239,7 @@ def save_to_db(enz, df_k, df_p, df_pr):
     c = conn.cursor()
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
     c.execute("""
-        INSERT OR REPLACE INTO kinetics_store_v4 (enzyme_code, kinetics_json, papers_json, prisma_json, updated_at)
+        INSERT OR REPLACE INTO kinetics_store_v5 (enzyme_code, kinetics_json, papers_json, prisma_json, updated_at)
         VALUES (?, ?, ?, ?, ?)
     """, (
         enz,
@@ -255,7 +255,7 @@ def load_from_db():
     init_db()
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT enzyme_code, kinetics_json, papers_json, prisma_json, updated_at FROM kinetics_store_v4")
+    c.execute("SELECT enzyme_code, kinetics_json, papers_json, prisma_json, updated_at FROM kinetics_store_v5")
     rows = c.fetchall()
     conn.close()
     out = {}
@@ -288,7 +288,7 @@ st.markdown("""
         <span>Unpaywall OA</span> •
         <span>BRENDA Harmonizer</span>
     </div>
-    <div class="nav-pill">Smart Kinetic-Window Miner • SQLite Active</div>
+    <div class="nav-pill">Gemini 2.5 / 3.0 Active • SQLite Saved</div>
 </div>
 
 <div class="hero-container">
@@ -394,7 +394,7 @@ ENZYME_CONFIGS = {
     }
 }
 
-HEADERS = {"User-Agent": "BioKinetixKineticsMiner/8.0 (mailto:research@biokinetix.org)"}
+HEADERS = {"User-Agent": "BioKinetixKineticsMiner/9.0 (mailto:research@biokinetix.org)"}
 
 def search_europe_pmc(query, start_yr, end_yr, limit=40):
     url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
@@ -541,7 +541,8 @@ Content:
 {text}
 """
     last_err = None
-    for model_name in ["gemini-2.5-flash", "gemini-2.0-flash"]:
+    # Active 2026 Gemini models with automatic fallback
+    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]:
         for attempt in range(2):
             try:
                 resp = client.models.generate_content(
@@ -564,7 +565,7 @@ Content:
             except Exception as e:
                 last_err = str(e)
                 if "429" in last_err or "RESOURCE_EXHAUSTED" in last_err:
-                    time.sleep(3)
+                    time.sleep(5 * (attempt + 1))
                 else:
                     break
     return [], last_err
@@ -600,7 +601,7 @@ def build_zip_archive(saved_dict):
     return zbuf.getvalue()
 
 # ---------------------------------------------------------
-# 6. ALL 4 TABS RESTORED + SMART KINETICS EXTRACTOR
+# 6. ALL 4 TABS + SMART KINETICS EXTRACTOR
 # ---------------------------------------------------------
 tab_search, tab_pdf, tab_brenda, tab_analytics = st.tabs([
     "🔬 Search & Extract Km, Vmax, kcat",
@@ -756,7 +757,7 @@ with tab_search:
                             })
                             rec_idx += 1
 
-                        time.sleep(0.25)
+                        time.sleep(1.5)
 
                     if api_errors and not k_rows:
                         st.warning(f"⚠️ AI API Notice: {api_errors[0]}")
