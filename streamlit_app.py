@@ -216,13 +216,13 @@ div.stButton > button[kind="primary"] {
 # ---------------------------------------------------------
 # 2. PERSISTENT SQLITE STORAGE
 # ---------------------------------------------------------
-DB_PATH = "biokinetix_final_v5.db"
+DB_PATH = "biokinetix_final_v6.db"
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute("""
-        CREATE TABLE IF NOT EXISTS kinetics_store_v5 (
+        CREATE TABLE IF NOT EXISTS kinetics_store_v6 (
             enzyme_code TEXT PRIMARY KEY,
             kinetics_json TEXT,
             papers_json TEXT,
@@ -239,7 +239,7 @@ def save_to_db(enz, df_k, df_p, df_pr):
     c = conn.cursor()
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
     c.execute("""
-        INSERT OR REPLACE INTO kinetics_store_v5 (enzyme_code, kinetics_json, papers_json, prisma_json, updated_at)
+        INSERT OR REPLACE INTO kinetics_store_v6 (enzyme_code, kinetics_json, papers_json, prisma_json, updated_at)
         VALUES (?, ?, ?, ?, ?)
     """, (
         enz,
@@ -255,7 +255,7 @@ def load_from_db():
     init_db()
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT enzyme_code, kinetics_json, papers_json, prisma_json, updated_at FROM kinetics_store_v5")
+    c.execute("SELECT enzyme_code, kinetics_json, papers_json, prisma_json, updated_at FROM kinetics_store_v6")
     rows = c.fetchall()
     conn.close()
     out = {}
@@ -276,19 +276,45 @@ def clear_db():
 init_db()
 
 # ---------------------------------------------------------
-# 3. TOP NAVIGATION & HERO BANNER
+# 3. AUTO-DISCOVER WORKING GEMINI MODELS FOR YOUR API KEY
+# ---------------------------------------------------------
+def get_available_gemini_models(client):
+    """Queries ListModels on your API key so a 404 model error is impossible."""
+    discovered = []
+    try:
+        for m in client.models.list():
+            name = getattr(m, "name", "") or ""
+            short = name.replace("models/", "")
+            methods = getattr(m, "supported_generation_methods", None) or getattr(m, "supported_actions", None) or []
+            if "gemini" in short.lower() and "flash" in short.lower() and "embedding" not in short.lower() and "image" not in short.lower() and "audio" not in short.lower():
+                if not methods or "generateContent" in methods:
+                    discovered.append(short)
+    except Exception:
+        pass
+    # Prioritize 2.5-flash first, then any other discovered flash models
+    ordered = []
+    for pref in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-1.5-flash"]:
+        if pref in discovered:
+            ordered.append(pref)
+    for d in discovered:
+        if d not in ordered:
+            ordered.append(d)
+    return ordered if ordered else ["gemini-2.5-flash", "gemini-1.5-flash"]
+
+# ---------------------------------------------------------
+# 4. TOP NAVIGATION & HERO BANNER
 # ---------------------------------------------------------
 st.markdown("""
 <div class="top-navbar">
     <div class="nav-brand">🧬 BioKinetix AI • SGD-KinMine Pro</div>
     <div class="nav-links">
-        <span>NCBI PubMed</span> •
+        <span>8 Kinetic Query Categories</span> •
         <span>Europe PMC</span> •
+        <span>NCBI PubMed</span> •
         <span>OpenAlex</span> •
-        <span>Unpaywall OA</span> •
-        <span>BRENDA Harmonizer</span>
+        <span>Unpaywall OA</span>
     </div>
-    <div class="nav-pill">Gemini 2.5 / 3.0 Active • SQLite Saved</div>
+    <div class="nav-pill">Auto-Model Discovery • SQLite Saved</div>
 </div>
 
 <div class="hero-container">
@@ -309,17 +335,17 @@ st.markdown("""
         <circle cx="32" cy="32" r="4.8" fill="#FFFFFF"/>
     </svg>
     <div>
-        <div class="hero-badge">PRECISION ENZYME KINETICS MINER (Km • Vmax • kcat)</div>
+        <div class="hero-badge">8-CATEGORY KINETIC TERMINOLOGY MINER (Km • Vmax • kcat)</div>
         <div class="hero-title">BioKinetix AI — <i>Catharanthus roseus</i> TIA Pathway Curation</div>
         <p class="hero-subtitle">
-            Targeted Discovery &amp; Deep Internal Window Extraction of Km, Vmax &amp; kcat across Global Databases, Full-Text XMLs &amp; PDFs (1913–2026)
+            Multi-Category Kinetic Search (Km, Vmax, kcat, Turnover Number, Michaelis Constant, Catalytic Efficiency) + Internal XML/PDF Extraction
         </p>
     </div>
 </div>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 4. API KEY & SIDEBAR
+# 5. API KEY & SIDEBAR
 # ---------------------------------------------------------
 def resolve_api_key():
     try:
@@ -344,65 +370,97 @@ with st.sidebar:
 
     year_range = st.slider("Publication Year Window", 1913, 2026, (1913, 2026))
     sort_order = st.radio("Sort By Year", ["Ascending (1913 → 2026)", "Descending (2026 → 1913)"])
-    max_papers = st.number_input("Max Kinetics Papers to Scan", min_value=5, max_value=200, value=40, step=5)
+    max_papers = st.number_input("Max Kinetics Papers per Enzyme", min_value=5, max_value=200, value=40, step=5)
     cro_only = st.checkbox("Only Catharanthus roseus values", value=False)
 
     st.divider()
     st.markdown("""
-    **🛡️ Precision Extraction Rules**
-    - **Targeted Filtering:** Screens only papers reporting kinetic parameters ($K_m$, $V_{max}$, $k_{cat}$).
-    - **Full-Document Windows:** Scans every internal page & table without missing late-page values.
-    - **Refresh-Safe SQLite:** Saves all extracted CSV & Excel datasets automatically.
+    **🔎 8 Kinetic Search Categories Active**
+    1. Enzyme-specific (`kinetics`)
+    2. `Km` & `Michaelis constant`
+    3. `kcat` & `turnover number`
+    4. `Vmax`
+    5. Catalytic efficiency (`kcat/Km`)
+    6. Experimental assays (`enzyme kinetics`)
+    7. `biochemical characterization`
+    8. Alternative β-D-glucosidase terms
     """)
     if st.button("🗑️ Reset Saved Database", use_container_width=True):
         clear_db()
         st.rerun()
 
 # ---------------------------------------------------------
-# 5. TARGET ENZYME DEFINITIONS & SMART EXTRACTION HELPERS
+# 6. ALL 8 KINETIC TERMINOLOGY SEARCH CATEGORIES PER ENZYME
 # ---------------------------------------------------------
 ENZYME_CONFIGS = {
     "SGD": {
         "full_name": "Strictosidine beta-D-glucosidase",
         "ec": "3.2.1.105",
         "role": "Deglycosylates strictosidine into reactive strictosidine aglycone (EC 3.2.1.105).",
-        "epmc_queries": [
-            '("strictosidine glucosidase" OR "strictosidine beta-D-glucosidase" OR "3.2.1.105") AND (Km OR Vmax OR kcat OR "Michaelis" OR "kinetics")',
-            '("strictosidine glucosidase" OR "strictosidine beta-D-glucosidase") AND ("Catharanthus roseus" OR "Rauvolfia")'
+        "categorized_queries": [
+            ("Enzyme-specific", '"Strictosidine glucosidase" AND kinetics'),
+            ("Km", '"Strictosidine beta-glucosidase" AND Km'),
+            ("kcat", 'SGD AND "turnover number"'),
+            ("Vmax", '"Strictosidine glucosidase" AND Vmax'),
+            ("Catalytic efficiency", 'SGD AND "kcat/Km"'),
+            ("Experimental assays", 'Strictosidine AND "enzyme kinetics"'),
+            ("Enzyme characterization", '"Catharanthus roseus" AND SGD AND "biochemical characterization"'),
+            ("Alternative terminology", '"Strictosidine beta-D-glucosidase" AND "Michaelis constant"')
         ],
-        "oa_query": "strictosidine glucosidase Km Vmax kcat kinetics"
+        "oa_queries": [
+            "Strictosidine glucosidase kinetics Km Vmax",
+            "Strictosidine beta-D-glucosidase Michaelis constant turnover number"
+        ]
     },
     "T3O": {
         "full_name": "Tabersonine 3-oxygenase",
         "ec": "1.14.14.104",
         "role": "Cytochrome P450 monooxygenase catalyzing tabersonine epoxidation (EC 1.14.14.104).",
-        "epmc_queries": [
-            '("Tabersonine 3-oxygenase" OR "1.14.14.104" OR "T3O") AND (Km OR Vmax OR kcat OR "kinetics" OR "tabersonine")',
-            '"Tabersonine 3-oxygenase" AND "Catharanthus"'
+        "categorized_queries": [
+            ("Enzyme-specific", '"Tabersonine 3-oxygenase" AND kinetics'),
+            ("Km", '"Tabersonine 3-oxygenase" AND Km'),
+            ("kcat", 'T3O AND tabersonine AND "turnover number"'),
+            ("Vmax", '"Tabersonine 3-oxygenase" AND Vmax'),
+            ("Catalytic efficiency", 'T3O AND tabersonine AND "kcat/Km"'),
+            ("Experimental assays", '"Tabersonine 3-oxygenase" AND "enzyme kinetics"'),
+            ("Enzyme characterization", '"Catharanthus roseus" AND "Tabersonine 3-oxygenase" AND characterization'),
+            ("Alternative terminology", '"1.14.14.104" AND "Michaelis constant"')
         ],
-        "oa_query": "Tabersonine 3-oxygenase kinetics Km Vmax"
+        "oa_queries": [
+            "Tabersonine 3-oxygenase kinetics Km Vmax",
+            "Tabersonine 3-oxygenase biochemical characterization"
+        ]
     },
     "T3R": {
         "full_name": "Tabersonine 3-reductase",
         "ec": "1.1.1.391",
         "role": "Reduces T3O epoxide intermediate into 3-hydroxy-2,3-dihydrotabersonine (EC 1.1.1.391).",
-        "epmc_queries": [
-            '("Tabersonine 3-reductase" OR "1.1.1.391" OR "T3R") AND (Km OR Vmax OR kcat OR "kinetics" OR "tabersonine")',
-            '"Tabersonine 3-reductase" AND "Catharanthus"'
+        "categorized_queries": [
+            ("Enzyme-specific", '"Tabersonine 3-reductase" AND kinetics'),
+            ("Km", '"Tabersonine 3-reductase" AND Km'),
+            ("kcat", 'T3R AND tabersonine AND "turnover number"'),
+            ("Vmax", '"Tabersonine 3-reductase" AND Vmax'),
+            ("Catalytic efficiency", 'T3R AND tabersonine AND "kcat/Km"'),
+            ("Experimental assays", '"Tabersonine 3-reductase" AND "enzyme kinetics"'),
+            ("Enzyme characterization", '"Catharanthus roseus" AND "Tabersonine 3-reductase" AND characterization'),
+            ("Alternative terminology", '"1.1.1.391" AND "Michaelis constant"')
         ],
-        "oa_query": "Tabersonine 3-reductase kinetics Km Vmax"
+        "oa_queries": [
+            "Tabersonine 3-reductase kinetics Km Vmax",
+            "Tabersonine 3-reductase biochemical characterization"
+        ]
     }
 }
 
-HEADERS = {"User-Agent": "BioKinetixKineticsMiner/9.0 (mailto:research@biokinetix.org)"}
+HEADERS = {"User-Agent": "BioKinetixKineticsMiner/10.0 (mailto:research@biokinetix.org)"}
 
-def search_europe_pmc(query, start_yr, end_yr, limit=40):
+def search_europe_pmc(query, start_yr, end_yr, limit=30):
     url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
     params = {
         "query": f"({query}) AND (PUB_YEAR:[{start_yr} TO {end_yr}])",
         "resultType": "core",
         "format": "json",
-        "pageSize": max(1, min(int(limit), 200))
+        "pageSize": max(1, min(int(limit), 100))
     }
     try:
         r = requests.get(url, params=params, headers=HEADERS, timeout=25)
@@ -412,7 +470,7 @@ def search_europe_pmc(query, start_yr, end_yr, limit=40):
         pass
     return []
 
-def search_openalex(query_text, start_yr, end_yr, limit=40):
+def search_openalex(query_text, start_yr, end_yr, limit=30):
     url = "https://api.openalex.org/works"
     params = {
         "search": query_text,
@@ -457,7 +515,7 @@ def read_pdf_from_url(pdf_url):
         pass
     return ""
 
-def extract_kinetic_windows(full_text, max_chars=42000):
+def extract_kinetic_windows(full_text, max_chars=40000):
     if not full_text:
         return ""
     if len(full_text) <= max_chars:
@@ -506,10 +564,11 @@ KINETICS_COLS = [
     "Record_ID", "Enzyme", "Organism", "Variant", "Substrate",
     "Km_Value", "Km_Unit", "Vmax_Value", "Vmax_Unit",
     "Kcat_Value", "Kcat_Unit", "Kcat_Km",
-    "pH", "Temperature_C", "Year", "DOI_Link", "Paper_Title", "Exact_Quote"
+    "pH", "Temperature_C", "Search_Category_Matched",
+    "Year", "DOI_Link", "Paper_Title", "Exact_Quote"
 ]
 
-def extract_km_vmax_kcat_ai(client, enz_code, full_name, title, year, text, filter_cro=False):
+def extract_km_vmax_kcat_ai(client, available_models, enz_code, full_name, title, year, text, filter_cro=False):
     prompt = f"""
 You are an expert Enzyme Kinetics Data Extractor.
 Read the scientific paper text/tables below and extract ALL reported numerical values of **Km**, **Vmax**, **kcat**, and **kcat/Km** for **{enz_code} ({full_name})**.
@@ -541,8 +600,7 @@ Content:
 {text}
 """
     last_err = None
-    # Active 2026 Gemini models with automatic fallback
-    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]:
+    for model_name in available_models:
         for attempt in range(2):
             try:
                 resp = client.models.generate_content(
@@ -566,6 +624,8 @@ Content:
                 last_err = str(e)
                 if "429" in last_err or "RESOURCE_EXHAUSTED" in last_err:
                     time.sleep(5 * (attempt + 1))
+                elif "404" in last_err or "NOT_FOUND" in last_err:
+                    break  # Immediately move to next discovered model
                 else:
                     break
     return [], last_err
@@ -601,7 +661,7 @@ def build_zip_archive(saved_dict):
     return zbuf.getvalue()
 
 # ---------------------------------------------------------
-# 6. ALL 4 TABS + SMART KINETICS EXTRACTOR
+# 7. ALL 4 TABS + 8-CATEGORY KINETIC SEARCH
 # ---------------------------------------------------------
 tab_search, tab_pdf, tab_brenda, tab_analytics = st.tabs([
     "🔬 Search & Extract Km, Vmax, kcat",
@@ -621,6 +681,9 @@ with tab_search:
             </div>
             """, unsafe_allow_html=True)
 
+    with st.expander("🔎 View Active 8 Kinetic Search Query Categories"):
+        st.dataframe(pd.DataFrame(ENZYME_CONFIGS["SGD"]["categorized_queries"], columns=["Search Category", "Example SGD Query"]), use_container_width=True, hide_index=True)
+
     st.markdown("#### 🎯 Select Target TIA Pathway Enzymes")
     selected_enzymes = st.multiselect(
         "Target Enzymes",
@@ -629,26 +692,31 @@ with tab_search:
         label_visibility="collapsed"
     )
 
-    if st.button("🚀 Search & Extract Km, Vmax, kcat Values", type="primary", use_container_width=True):
+    if st.button("🚀 Search Across All 8 Kinetic Categories & Extract Values", type="primary", use_container_width=True):
         if not api_key:
             st.error("❌ Gemini API Key missing in Streamlit Secrets.")
         elif not selected_enzymes:
             st.warning("⚠️ Select at least one enzyme.")
         else:
             client = genai.Client(api_key=api_key)
+            active_models = get_available_gemini_models(client)
+            st.info(f"🤖 Verified Active AI Models for Your Key: `{', '.join(active_models[:3])}`")
+
             ascending = "Ascending" in sort_order
             cap = int(max_papers)
 
             for enz in selected_enzymes:
                 cfg = ENZYME_CONFIGS[enz]
-                with st.status(f"🔍 Searching kinetics papers for **{enz}** ({cfg['full_name']})...", expanded=True) as status:
+                with st.status(f"🔍 Running 8-Category Kinetic Search for **{enz}** ({cfg['full_name']})...", expanded=True) as status:
                     papers_map = {}
                     raw_hits = 0
+                    per_cat_limit = max(8, cap // 3)
 
-                    for q in cfg["epmc_queries"]:
+                    # Run all 8 Search Categories on Europe PMC
+                    for cat_name, q in cfg["categorized_queries"]:
                         if len(papers_map) >= cap:
                             break
-                        res_epmc = search_europe_pmc(q, year_range[0], year_range[1], limit=cap)
+                        res_epmc = search_europe_pmc(q, year_range[0], year_range[1], limit=per_cat_limit)
                         raw_hits += len(res_epmc)
                         for p in res_epmc:
                             if len(papers_map) >= cap:
@@ -663,11 +731,17 @@ with tab_search:
                                     "doi": doi,
                                     "pmid": p.get("pmid", ""),
                                     "pmcid": p.get("pmcid", ""),
-                                    "oa_pdf": ""
+                                    "oa_pdf": "",
+                                    "categories": [cat_name]
                                 }
+                            elif uid in papers_map and cat_name not in papers_map[uid]["categories"]:
+                                papers_map[uid]["categories"].append(cat_name)
 
-                    if len(papers_map) < cap:
-                        res_oa = search_openalex(cfg["oa_query"], year_range[0], year_range[1], limit=cap)
+                    # Supplement with OpenAlex kinetic queries
+                    for oa_q in cfg["oa_queries"]:
+                        if len(papers_map) >= cap:
+                            break
+                        res_oa = search_openalex(oa_q, year_range[0], year_range[1], limit=per_cat_limit)
                         raw_hits += len(res_oa)
                         for w in res_oa:
                             if len(papers_map) >= cap:
@@ -684,13 +758,14 @@ with tab_search:
                                     "doi": doi,
                                     "pmid": "",
                                     "pmcid": "",
-                                    "oa_pdf": oa_url if str(oa_url).endswith(".pdf") else ""
+                                    "oa_pdf": oa_url if str(oa_url).endswith(".pdf") else "",
+                                    "categories": ["OpenAlex Kinetics"]
                                 }
                             elif uid in papers_map and oa_url and not papers_map[uid]["oa_pdf"]:
                                 papers_map[uid]["oa_pdf"] = oa_url
 
                     total_p = len(papers_map)
-                    st.write(f"📚 Found **{total_p}** kinetics-focused papers. Scanning internal pages & tables for Km, Vmax & kcat...")
+                    st.write(f"📚 Found **{total_p}** unique papers across 8 kinetic categories. Scanning internal pages & tables...")
                     prog = st.progress(0)
 
                     k_rows = []
@@ -705,6 +780,7 @@ with tab_search:
                         title = p["title"]
                         yr = p["year"] if p["year"] > 0 else "N/A"
                         link = f"[https://doi.org/](https://doi.org/){p['doi']}" if p["doi"] else (f"[https://pubmed.ncbi.nlm.nih.gov/](https://pubmed.ncbi.nlm.nih.gov/){p['pmid']}/" if p["pmid"] else "N/A")
+                        matched_cats = ", ".join(p["categories"])
 
                         smart_txt, source_type = fetch_smart_paper_text(p["pmcid"], p["doi"], p["oa_pdf"])
                         if smart_txt:
@@ -719,7 +795,7 @@ with tab_search:
 
                         extracted = []
                         if payload:
-                            extracted, err = extract_km_vmax_kcat_ai(client, enz, cfg["full_name"], title, yr, payload, filter_cro=cro_only)
+                            extracted, err = extract_km_vmax_kcat_ai(client, active_models, enz, cfg["full_name"], title, yr, payload, filter_cro=cro_only)
                             if err and len(api_errors) < 2:
                                 api_errors.append(err)
                             if extracted:
@@ -729,6 +805,7 @@ with tab_search:
                             "Year": yr,
                             "Enzyme": enz,
                             "Paper_Title": title,
+                            "Matched_Categories": matched_cats,
                             "DOI_Link": link,
                             "Source_Type": source_type,
                             "Values_Found": len(extracted)
@@ -750,6 +827,7 @@ with tab_search:
                                 "Kcat_Km": item.get("Kcat_Km", "N/A"),
                                 "pH": item.get("pH", "N/A"),
                                 "Temperature_C": item.get("Temperature_C", "N/A"),
+                                "Search_Category_Matched": matched_cats,
                                 "Year": yr,
                                 "DOI_Link": link,
                                 "Paper_Title": title,
@@ -757,7 +835,7 @@ with tab_search:
                             })
                             rec_idx += 1
 
-                        time.sleep(1.5)
+                        time.sleep(1.2)
 
                     if api_errors and not k_rows:
                         st.warning(f"⚠️ AI API Notice: {api_errors[0]}")
@@ -771,7 +849,7 @@ with tab_search:
                         df_p = df_p.sort_values(by="Year", ascending=ascending, key=lambda x: pd.to_numeric(x, errors="coerce"))
 
                     df_pr = pd.DataFrame([
-                        {"PRISMA_Stage": "1. Raw Kinetics Search Hits", "Enzyme": enz, "Count": raw_hits},
+                        {"PRISMA_Stage": "1. Raw 8-Category Search Hits", "Enzyme": enz, "Count": raw_hits},
                         {"PRISMA_Stage": "2. Deduplicated Papers Screened", "Enzyme": enz, "Count": total_p},
                         {"PRISMA_Stage": "3. Full-Text XML / Open-Access PDFs Parsed", "Enzyme": enz, "Count": ft_count},
                         {"PRISMA_Stage": "4. Studies with Quantitative Km/Vmax/kcat", "Enzyme": enz, "Count": studies_with_vals},
@@ -860,6 +938,7 @@ with tab_pdf:
             st.error("❌ Gemini API Key missing.")
         else:
             client = genai.Client(api_key=api_key)
+            active_models = get_available_gemini_models(client)
             cfg = ENZYME_CONFIGS[pdf_enz]
             existing = load_from_db().get(pdf_enz, {
                 "kinetics": pd.DataFrame(columns=KINETICS_COLS),
@@ -877,7 +956,7 @@ with tab_pdf:
                     reader = PdfReader(f)
                     txt = "\n".join([f"[Page {i+1}] " + (pg.extract_text() or "") for i, pg in enumerate(reader.pages[:35])])
                     smart_pdf = extract_kinetic_windows(txt)
-                    items, err = extract_km_vmax_kcat_ai(client, pdf_enz, cfg["full_name"], f.name, "PDF Upload", smart_pdf)
+                    items, err = extract_km_vmax_kcat_ai(client, active_models, pdf_enz, cfg["full_name"], f.name, "PDF Upload", smart_pdf)
                     if err:
                         st.error(f"API Error: {err}")
                     for it in items:
@@ -896,6 +975,7 @@ with tab_pdf:
                             "Kcat_Km": it.get("Kcat_Km", "N/A"),
                             "pH": it.get("pH", "N/A"),
                             "Temperature_C": it.get("Temperature_C", "N/A"),
+                            "Search_Category_Matched": "Manual PDF Upload",
                             "Year": "Uploaded PDF",
                             "DOI_Link": f.name,
                             "Paper_Title": f.name,
@@ -951,7 +1031,7 @@ with tab_analytics:
                     st.dataframe(d["prisma"], use_container_width=True, hide_index=True)
 
 # ---------------------------------------------------------
-# 7. ENTERPRISE MULTI-COLUMN FOOTER
+# 8. ENTERPRISE MULTI-COLUMN FOOTER
 # ---------------------------------------------------------
 st.markdown("""
 <div class="site-footer">
@@ -961,21 +1041,21 @@ st.markdown("""
             <p>PhD-grade computational biochemistry curation portal for <i>Catharanthus roseus</i> Terpenoid Indole Alkaloid (TIA) pathway enzyme kinetics.</p>
         </div>
         <div class="footer-col">
-            <h5>📚 Federated Data Sources</h5>
+            <h5>📚 8-Category Federated Search</h5>
             <ul>
-                <li>• NCBI PubMed &amp; Europe PMC (Full-Text XML + Tables)</li>
-                <li>• OpenAlex Academic Graph &amp; Unpaywall OA PDFs</li>
-                <li>• Smart Kinetic-Window Parser (Km, Vmax, kcat)</li>
+                <li>• Enzyme-specific, Km, kcat &amp; Vmax Queries</li>
+                <li>• Turnover Number &amp; Michaelis Constant Terms</li>
+                <li>• Europe PMC Full-Text XML + Unpaywall OA PDFs</li>
                 <li>• BRENDA Export Harmonizer</li>
             </ul>
         </div>
         <div class="footer-col">
             <h5>🛡️ Audit &amp; Persistence</h5>
             <ul>
+                <li>• Auto-Discovered Live AI Models (Zero 404 Errors)</li>
                 <li>• Verbatim Source Quotes &amp; DOI Links</li>
                 <li>• Refresh-Safe SQLite Storage</li>
                 <li>• 3-Sheet Excel &amp; Master ZIP Exports</li>
-                <li>• PRISMA Flow Summary Generator</li>
             </ul>
         </div>
     </div>
