@@ -8,6 +8,7 @@ import zipfile
 import requests
 import pandas as pd
 import streamlit as st
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -15,10 +16,10 @@ from google import genai
 from google.genai import types
 
 # ---------------------------------------------------------
-# 1. PAGE CONFIG & ENTERPRISE BIOINFORMATICS UI
+# 1. PAGE CONFIG & HI-TECH CYBER-BIOTECH UI
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="BioKinetix AI | Km, Vmax & kcat Curation Portal",
+    page_title="BioKinetix AI | High-Speed Kinetics & Export Hub",
     page_icon="🧬",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -58,9 +59,9 @@ html, body, [class*="css"] {
     flex-wrap: wrap;
 }
 .nav-pill {
-    background: rgba(0, 187, 249, 0.14);
-    border: 1px solid rgba(0, 187, 249, 0.4);
-    color: #38bdf8;
+    background: rgba(0, 245, 212, 0.14);
+    border: 1px solid rgba(0, 245, 212, 0.45);
+    color: #00f5d4;
     padding: 4px 12px;
     border-radius: 20px;
     font-size: 0.74rem;
@@ -147,6 +148,40 @@ html, body, [class*="css"] {
     line-height: 1.45;
 }
 
+/* Hi-Tech Export Vault Styling */
+.export-vault {
+    background: linear-gradient(145deg, #07131c 0%, #0d2230 100%);
+    border: 1px solid rgba(0, 245, 212, 0.4);
+    border-radius: 16px;
+    padding: 20px 24px;
+    margin-top: 12px;
+    margin-bottom: 18px;
+    box-shadow: 0 10px 30px rgba(0, 187, 249, 0.12);
+}
+.vault-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+.vault-title {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #00f5d4;
+    margin: 0;
+}
+.vault-badge {
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid #10b981;
+    color: #34d399;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
 .secure-pill {
     background: rgba(16, 185, 129, 0.12);
     border: 1px solid rgba(16, 185, 129, 0.45);
@@ -167,6 +202,21 @@ div.stButton > button[kind="primary"] {
     padding: 0.72rem 1.4rem;
     border-radius: 10px;
     font-size: 1rem;
+}
+
+div.stDownloadButton > button {
+    background: linear-gradient(90deg, #0f293a 0%, #153b52 100%);
+    border: 1px solid rgba(0, 245, 212, 0.45);
+    color: #e0f2fe;
+    font-weight: 600;
+    border-radius: 10px;
+    padding: 0.58rem 1rem;
+    transition: all 0.2s ease;
+}
+div.stDownloadButton > button:hover {
+    border-color: #00f5d4;
+    color: #ffffff;
+    box-shadow: 0 0 14px rgba(0, 245, 212, 0.35);
 }
 
 .site-footer {
@@ -216,13 +266,13 @@ div.stButton > button[kind="primary"] {
 # ---------------------------------------------------------
 # 2. PERSISTENT SQLITE STORAGE
 # ---------------------------------------------------------
-DB_PATH = "biokinetix_final_v6.db"
+DB_PATH = "biokinetix_turbo_v7.db"
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute("""
-        CREATE TABLE IF NOT EXISTS kinetics_store_v6 (
+        CREATE TABLE IF NOT EXISTS kinetics_store_v7 (
             enzyme_code TEXT PRIMARY KEY,
             kinetics_json TEXT,
             papers_json TEXT,
@@ -239,7 +289,7 @@ def save_to_db(enz, df_k, df_p, df_pr):
     c = conn.cursor()
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
     c.execute("""
-        INSERT OR REPLACE INTO kinetics_store_v6 (enzyme_code, kinetics_json, papers_json, prisma_json, updated_at)
+        INSERT OR REPLACE INTO kinetics_store_v7 (enzyme_code, kinetics_json, papers_json, prisma_json, updated_at)
         VALUES (?, ?, ?, ?, ?)
     """, (
         enz,
@@ -255,7 +305,7 @@ def load_from_db():
     init_db()
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT enzyme_code, kinetics_json, papers_json, prisma_json, updated_at FROM kinetics_store_v6")
+    c.execute("SELECT enzyme_code, kinetics_json, papers_json, prisma_json, updated_at FROM kinetics_store_v7")
     rows = c.fetchall()
     conn.close()
     out = {}
@@ -276,10 +326,11 @@ def clear_db():
 init_db()
 
 # ---------------------------------------------------------
-# 3. AUTO-DISCOVER WORKING GEMINI MODELS FOR YOUR API KEY
+# 3. AUTO-DISCOVER WORKING GEMINI MODELS
 # ---------------------------------------------------------
-def get_available_gemini_models(client):
-    """Queries ListModels on your API key so a 404 model error is impossible."""
+@st.cache_data(ttl=3600)
+def get_available_gemini_models_cached(api_key_str):
+    client = genai.Client(api_key=api_key_str)
     discovered = []
     try:
         for m in client.models.list():
@@ -291,7 +342,6 @@ def get_available_gemini_models(client):
                     discovered.append(short)
     except Exception:
         pass
-    # Prioritize 2.5-flash first, then any other discovered flash models
     ordered = []
     for pref in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-1.5-flash"]:
         if pref in discovered:
@@ -306,15 +356,14 @@ def get_available_gemini_models(client):
 # ---------------------------------------------------------
 st.markdown("""
 <div class="top-navbar">
-    <div class="nav-brand">🧬 BioKinetix AI • SGD-KinMine Pro</div>
+    <div class="nav-brand">🧬 BioKinetix AI • Turbo Export Edition</div>
     <div class="nav-links">
-        <span>8 Kinetic Query Categories</span> •
-        <span>Europe PMC</span> •
-        <span>NCBI PubMed</span> •
-        <span>OpenAlex</span> •
-        <span>Unpaywall OA</span>
+        <span>⚡ 5x Parallel Engine</span> •
+        <span>8 Kinetic Categories</span> •
+        <span>Europe PMC + OpenAlex</span> •
+        <span>Instant Multi-Format Export</span>
     </div>
-    <div class="nav-pill">Auto-Model Discovery • SQLite Saved</div>
+    <div class="nav-pill">High-Speed Cache • SQLite Active</div>
 </div>
 
 <div class="hero-container">
@@ -335,10 +384,10 @@ st.markdown("""
         <circle cx="32" cy="32" r="4.8" fill="#FFFFFF"/>
     </svg>
     <div>
-        <div class="hero-badge">8-CATEGORY KINETIC TERMINOLOGY MINER (Km • Vmax • kcat)</div>
+        <div class="hero-badge">HIGH-SPEED PARALLEL MINER &amp; HI-TECH EXPORT HUB</div>
         <div class="hero-title">BioKinetix AI — <i>Catharanthus roseus</i> TIA Pathway Curation</div>
         <p class="hero-subtitle">
-            Multi-Category Kinetic Search (Km, Vmax, kcat, Turnover Number, Michaelis Constant, Catalytic Efficiency) + Internal XML/PDF Extraction
+            Parallel 8-Category Kinetic Literature Mining (Km, Vmax, kcat) + Zero-Latency CSV, JSON, 3-Sheet Excel &amp; ZIP Export Hub
         </p>
     </div>
 </div>
@@ -361,7 +410,7 @@ def resolve_api_key():
 resolved_key, is_key_secured = resolve_api_key()
 
 with st.sidebar:
-    st.markdown("### ⚙️ Curation Settings")
+    st.markdown("### ⚙️ Turbo Engine Settings")
     if is_key_secured:
         api_key = resolved_key
         st.markdown('<div class="secure-pill">🟢 AI Engine Connected (Secured)</div>', unsafe_allow_html=True)
@@ -371,26 +420,17 @@ with st.sidebar:
     year_range = st.slider("Publication Year Window", 1913, 2026, (1913, 2026))
     sort_order = st.radio("Sort By Year", ["Ascending (1913 → 2026)", "Descending (2026 → 1913)"])
     max_papers = st.number_input("Max Kinetics Papers per Enzyme", min_value=5, max_value=200, value=40, step=5)
+    parallel_workers = st.slider("⚡ Parallel Scan Speed (Threads)", 1, 6, 4, help="Higher = faster parallel extraction.")
     cro_only = st.checkbox("Only Catharanthus roseus values", value=False)
 
     st.divider()
-    st.markdown("""
-    **🔎 8 Kinetic Search Categories Active**
-    1. Enzyme-specific (`kinetics`)
-    2. `Km` & `Michaelis constant`
-    3. `kcat` & `turnover number`
-    4. `Vmax`
-    5. Catalytic efficiency (`kcat/Km`)
-    6. Experimental assays (`enzyme kinetics`)
-    7. `biochemical characterization`
-    8. Alternative β-D-glucosidase terms
-    """)
     if st.button("🗑️ Reset Saved Database", use_container_width=True):
         clear_db()
+        st.cache_data.clear()
         st.rerun()
 
 # ---------------------------------------------------------
-# 6. ALL 8 KINETIC TERMINOLOGY SEARCH CATEGORIES PER ENZYME
+# 6. ALL 8 KINETIC SEARCH CATEGORIES & PARALLEL FETCHERS
 # ---------------------------------------------------------
 ENZYME_CONFIGS = {
     "SGD": {
@@ -452,9 +492,10 @@ ENZYME_CONFIGS = {
     }
 }
 
-HEADERS = {"User-Agent": "BioKinetixKineticsMiner/10.0 (mailto:research@biokinetix.org)"}
+HEADERS = {"User-Agent": "BioKinetixTurboMiner/11.0 (mailto:research@biokinetix.org)"}
 
-def search_europe_pmc(query, start_yr, end_yr, limit=30):
+@st.cache_data(ttl=1800, show_spinner=False)
+def search_europe_pmc_cached(query, start_yr, end_yr, limit=30):
     url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
     params = {
         "query": f"({query}) AND (PUB_YEAR:[{start_yr} TO {end_yr}])",
@@ -463,14 +504,15 @@ def search_europe_pmc(query, start_yr, end_yr, limit=30):
         "pageSize": max(1, min(int(limit), 100))
     }
     try:
-        r = requests.get(url, params=params, headers=HEADERS, timeout=25)
+        r = requests.get(url, params=params, headers=HEADERS, timeout=20)
         if r.status_code == 200:
             return r.json().get("resultList", {}).get("result", [])
     except Exception:
         pass
     return []
 
-def search_openalex(query_text, start_yr, end_yr, limit=30):
+@st.cache_data(ttl=1800, show_spinner=False)
+def search_openalex_cached(query_text, start_yr, end_yr, limit=30):
     url = "https://api.openalex.org/works"
     params = {
         "search": query_text,
@@ -478,7 +520,7 @@ def search_openalex(query_text, start_yr, end_yr, limit=30):
         "per-page": max(1, min(int(limit), 100))
     }
     try:
-        r = requests.get(url, params=params, headers=HEADERS, timeout=25)
+        r = requests.get(url, params=params, headers=HEADERS, timeout=20)
         if r.status_code == 200:
             return r.json().get("results", [])
     except Exception:
@@ -496,7 +538,7 @@ def get_unpaywall_pdf_url(doi):
     if not doi:
         return ""
     try:
-        r = requests.get(f"https://api.unpaywall.org/v2/{doi}?email=research@biokinetix.org", headers=HEADERS, timeout=15)
+        r = requests.get(f"https://api.unpaywall.org/v2/{doi}?email=research@biokinetix.org", headers=HEADERS, timeout=12)
         if r.status_code == 200:
             return (r.json().get("best_oa_location") or {}).get("url_for_pdf") or ""
     except Exception:
@@ -507,7 +549,7 @@ def read_pdf_from_url(pdf_url):
     if not pdf_url:
         return ""
     try:
-        r = requests.get(pdf_url, headers=HEADERS, timeout=30)
+        r = requests.get(pdf_url, headers=HEADERS, timeout=25)
         if r.status_code == 200 and b"%PDF" in r.content[:1024]:
             reader = PdfReader(io.BytesIO(r.content))
             return "\n".join([f"[Page {i+1}] " + (pg.extract_text() or "") for i, pg in enumerate(reader.pages[:30])])
@@ -538,10 +580,11 @@ def extract_kinetic_windows(full_text, max_chars=40000):
 
     return "\n...\n".join(chunks)[:max_chars]
 
-def fetch_smart_paper_text(pmcid, doi, oa_pdf_url):
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_smart_paper_text_cached(pmcid, doi, oa_pdf_url):
     if pmcid:
         try:
-            r = requests.get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML", headers=HEADERS, timeout=25)
+            r = requests.get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML", headers=HEADERS, timeout=20)
             if r.status_code == 200:
                 soup = BeautifulSoup(r.text, "lxml")
                 tables = [f"\n--- TABLE {i+1} ---\n" + t.get_text(" | ", strip=True) for i, t in enumerate(soup.find_all("table-wrap"))]
@@ -568,7 +611,8 @@ KINETICS_COLS = [
     "Year", "DOI_Link", "Paper_Title", "Exact_Quote"
 ]
 
-def extract_km_vmax_kcat_ai(client, available_models, enz_code, full_name, title, year, text, filter_cro=False):
+def extract_km_vmax_kcat_ai(api_key_str, available_models, enz_code, full_name, title, year, text, filter_cro=False):
+    client = genai.Client(api_key=api_key_str)
     prompt = f"""
 You are an expert Enzyme Kinetics Data Extractor.
 Read the scientific paper text/tables below and extract ALL reported numerical values of **Km**, **Vmax**, **kcat**, and **kcat/Km** for **{enz_code} ({full_name})**.
@@ -623,14 +667,59 @@ Content:
             except Exception as e:
                 last_err = str(e)
                 if "429" in last_err or "RESOURCE_EXHAUSTED" in last_err:
-                    time.sleep(5 * (attempt + 1))
+                    time.sleep(3 * (attempt + 1))
                 elif "404" in last_err or "NOT_FOUND" in last_err:
-                    break  # Immediately move to next discovered model
+                    break
                 else:
                     break
     return [], last_err
 
-def build_3sheet_excel(df_k, df_p, df_pr):
+def process_single_paper_worker(idx, p, api_key_str, active_models, enz, full_name, cro_only):
+    title = p["title"]
+    yr = p["year"] if p["year"] > 0 else "N/A"
+    link = f"[https://doi.org/](https://doi.org/){p['doi']}" if p["doi"] else (f"[https://pubmed.ncbi.nlm.nih.gov/](https://pubmed.ncbi.nlm.nih.gov/){p['pmid']}/" if p["pmid"] else "N/A")
+    matched_cats = ", ".join(p["categories"])
+
+    smart_txt, source_type = fetch_smart_paper_text_cached(p["pmcid"], p["doi"], p["oa_pdf"])
+    is_ft = bool(smart_txt)
+    if smart_txt:
+        payload = f"TITLE: {title}\nABSTRACT: {p['abstract']}\n{smart_txt}"
+    elif p["abstract"]:
+        source_type = "Abstract Only (Paywalled PDF)"
+        payload = f"TITLE: {title}\nABSTRACT: {p['abstract']}"
+    else:
+        source_type = "No Text (Locked)"
+        payload = ""
+
+    extracted = []
+    err = None
+    if payload:
+        extracted, err = extract_km_vmax_kcat_ai(api_key_str, active_models, enz, full_name, title, yr, payload, filter_cro=cro_only)
+
+    p_row = {
+        "Year": yr,
+        "Enzyme": enz,
+        "Paper_Title": title,
+        "Matched_Categories": matched_cats,
+        "DOI_Link": link,
+        "Source_Type": source_type,
+        "Values_Found": len(extracted)
+    }
+    return idx, p_row, extracted, is_ft, err, yr, link, title, matched_cats
+
+# ---------------------------------------------------------
+# 7. ZERO-LATENCY CACHED FILE GENERATORS (FAST DOWNLOAD)
+# ---------------------------------------------------------
+@st.cache_data(show_spinner=False)
+def generate_csv_bytes(df):
+    return df.to_csv(index=False, encoding="utf-8-sig").encode("utf-8-sig")
+
+@st.cache_data(show_spinner=False)
+def generate_json_bytes(df):
+    return df.to_json(orient="records", indent=2).encode("utf-8")
+
+@st.cache_data(show_spinner=False)
+def build_3sheet_excel_cached(df_k, df_p, df_pr):
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
         df_k.to_excel(writer, sheet_name="1_Km_Vmax_kcat_Values", index=False)
@@ -654,17 +743,18 @@ def build_zip_archive(saved_dict):
     zbuf = io.BytesIO()
     with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
         for enz, d in saved_dict.items():
-            zf.writestr(f"{enz}/{enz}_Km_Vmax_kcat.csv", d["kinetics"].to_csv(index=False, encoding="utf-8-sig"))
-            zf.writestr(f"{enz}/{enz}_Screened_Papers.csv", d["papers"].to_csv(index=False, encoding="utf-8-sig"))
-            zf.writestr(f"{enz}/{enz}_PRISMA_Summary.csv", d["prisma"].to_csv(index=False, encoding="utf-8-sig"))
-            zf.writestr(f"{enz}/{enz}_Complete_3Sheet.xlsx", build_3sheet_excel(d["kinetics"], d["papers"], d["prisma"]))
+            zf.writestr(f"{enz}/{enz}_Km_Vmax_kcat.csv", generate_csv_bytes(d["kinetics"]))
+            zf.writestr(f"{enz}/{enz}_Km_Vmax_kcat.json", generate_json_bytes(d["kinetics"]))
+            zf.writestr(f"{enz}/{enz}_Screened_Papers.csv", generate_csv_bytes(d["papers"]))
+            zf.writestr(f"{enz}/{enz}_PRISMA_Summary.csv", generate_csv_bytes(d["prisma"]))
+            zf.writestr(f"{enz}/{enz}_Complete_3Sheet.xlsx", build_3sheet_excel_cached(d["kinetics"], d["papers"], d["prisma"]))
     return zbuf.getvalue()
 
 # ---------------------------------------------------------
-# 7. ALL 4 TABS + 8-CATEGORY KINETIC SEARCH
+# 8. ALL 4 TABS + HI-TECH EXPORT HUB
 # ---------------------------------------------------------
 tab_search, tab_pdf, tab_brenda, tab_analytics = st.tabs([
-    "🔬 Search & Extract Km, Vmax, kcat",
+    "🔬 Search & Hi-Tech Export Hub",
     "📄 Upload Paywalled PDFs",
     "🧪 BRENDA Export Harmonizer",
     "📊 Bottleneck & PRISMA Analytics"
@@ -692,31 +782,28 @@ with tab_search:
         label_visibility="collapsed"
     )
 
-    if st.button("🚀 Search Across All 8 Kinetic Categories & Extract Values", type="primary", use_container_width=True):
+    if st.button("⚡ Run High-Speed 8-Category Parallel Extraction", type="primary", use_container_width=True):
         if not api_key:
             st.error("❌ Gemini API Key missing in Streamlit Secrets.")
         elif not selected_enzymes:
             st.warning("⚠️ Select at least one enzyme.")
         else:
-            client = genai.Client(api_key=api_key)
-            active_models = get_available_gemini_models(client)
-            st.info(f"🤖 Verified Active AI Models for Your Key: `{', '.join(active_models[:3])}`")
-
+            active_models = get_available_gemini_models_cached(api_key)
             ascending = "Ascending" in sort_order
             cap = int(max_papers)
+            workers = int(parallel_workers)
 
             for enz in selected_enzymes:
                 cfg = ENZYME_CONFIGS[enz]
-                with st.status(f"🔍 Running 8-Category Kinetic Search for **{enz}** ({cfg['full_name']})...", expanded=True) as status:
+                with st.status(f"⚡ High-Speed Parallel Scan for **{enz}** ({cfg['full_name']})...", expanded=True) as status:
                     papers_map = {}
                     raw_hits = 0
                     per_cat_limit = max(8, cap // 3)
 
-                    # Run all 8 Search Categories on Europe PMC
                     for cat_name, q in cfg["categorized_queries"]:
                         if len(papers_map) >= cap:
                             break
-                        res_epmc = search_europe_pmc(q, year_range[0], year_range[1], limit=per_cat_limit)
+                        res_epmc = search_europe_pmc_cached(q, year_range[0], year_range[1], limit=per_cat_limit)
                         raw_hits += len(res_epmc)
                         for p in res_epmc:
                             if len(papers_map) >= cap:
@@ -737,11 +824,10 @@ with tab_search:
                             elif uid in papers_map and cat_name not in papers_map[uid]["categories"]:
                                 papers_map[uid]["categories"].append(cat_name)
 
-                    # Supplement with OpenAlex kinetic queries
                     for oa_q in cfg["oa_queries"]:
                         if len(papers_map) >= cap:
                             break
-                        res_oa = search_openalex(oa_q, year_range[0], year_range[1], limit=per_cat_limit)
+                        res_oa = search_openalex_cached(oa_q, year_range[0], year_range[1], limit=per_cat_limit)
                         raw_hits += len(res_oa)
                         for w in res_oa:
                             if len(papers_map) >= cap:
@@ -765,7 +851,7 @@ with tab_search:
                                 papers_map[uid]["oa_pdf"] = oa_url
 
                     total_p = len(papers_map)
-                    st.write(f"📚 Found **{total_p}** unique papers across 8 kinetic categories. Scanning internal pages & tables...")
+                    st.write(f"📚 Scanning **{total_p}** unique papers using **{workers} parallel threads**...")
                     prog = st.progress(0)
 
                     k_rows = []
@@ -775,67 +861,50 @@ with tab_search:
                     studies_with_vals = 0
                     api_errors = []
 
-                    for i, (uid, p) in enumerate(papers_map.items(), 1):
-                        prog.progress(i / max(total_p, 1))
-                        title = p["title"]
-                        yr = p["year"] if p["year"] > 0 else "N/A"
-                        link = f"[https://doi.org/](https://doi.org/){p['doi']}" if p["doi"] else (f"[https://pubmed.ncbi.nlm.nih.gov/](https://pubmed.ncbi.nlm.nih.gov/){p['pmid']}/" if p["pmid"] else "N/A")
-                        matched_cats = ", ".join(p["categories"])
-
-                        smart_txt, source_type = fetch_smart_paper_text(p["pmcid"], p["doi"], p["oa_pdf"])
-                        if smart_txt:
-                            ft_count += 1
-                            payload = f"TITLE: {title}\nABSTRACT: {p['abstract']}\n{smart_txt}"
-                        elif p["abstract"]:
-                            source_type = "Abstract Only (Paywalled PDF)"
-                            payload = f"TITLE: {title}\nABSTRACT: {p['abstract']}"
-                        else:
-                            source_type = "No Text (Locked)"
-                            payload = ""
-
-                        extracted = []
-                        if payload:
-                            extracted, err = extract_km_vmax_kcat_ai(client, active_models, enz, cfg["full_name"], title, yr, payload, filter_cro=cro_only)
+                    items_list = list(papers_map.values())
+                    with ThreadPoolExecutor(max_workers=workers) as executor:
+                        futures = [
+                            executor.submit(
+                                process_single_paper_worker,
+                                i, p, api_key, active_models, enz, cfg["full_name"], cro_only
+                            )
+                            for i, p in enumerate(items_list)
+                        ]
+                        completed_cnt = 0
+                        for fut in as_completed(futures):
+                            completed_cnt += 1
+                            prog.progress(completed_cnt / max(total_p, 1))
+                            _, p_row, extracted, is_ft, err, yr, link, title, matched_cats = fut.result()
+                            p_rows.append(p_row)
+                            if is_ft:
+                                ft_count += 1
                             if err and len(api_errors) < 2:
                                 api_errors.append(err)
                             if extracted:
                                 studies_with_vals += 1
-
-                        p_rows.append({
-                            "Year": yr,
-                            "Enzyme": enz,
-                            "Paper_Title": title,
-                            "Matched_Categories": matched_cats,
-                            "DOI_Link": link,
-                            "Source_Type": source_type,
-                            "Values_Found": len(extracted)
-                        })
-
-                        for item in extracted:
-                            k_rows.append({
-                                "Record_ID": f"{enz}_{rec_idx:03d}",
-                                "Enzyme": enz,
-                                "Organism": item.get("Organism", "N/A"),
-                                "Variant": item.get("Variant", "Wild-type"),
-                                "Substrate": item.get("Substrate", "N/A"),
-                                "Km_Value": item.get("Km_Value", "N/A"),
-                                "Km_Unit": item.get("Km_Unit", "N/A"),
-                                "Vmax_Value": item.get("Vmax_Value", "N/A"),
-                                "Vmax_Unit": item.get("Vmax_Unit", "N/A"),
-                                "Kcat_Value": item.get("Kcat_Value", "N/A"),
-                                "Kcat_Unit": item.get("Kcat_Unit", "N/A"),
-                                "Kcat_Km": item.get("Kcat_Km", "N/A"),
-                                "pH": item.get("pH", "N/A"),
-                                "Temperature_C": item.get("Temperature_C", "N/A"),
-                                "Search_Category_Matched": matched_cats,
-                                "Year": yr,
-                                "DOI_Link": link,
-                                "Paper_Title": title,
-                                "Exact_Quote": item.get("Exact_Quote", "N/A")
-                            })
-                            rec_idx += 1
-
-                        time.sleep(1.2)
+                            for item in extracted:
+                                k_rows.append({
+                                    "Record_ID": f"{enz}_{rec_idx:03d}",
+                                    "Enzyme": enz,
+                                    "Organism": item.get("Organism", "N/A"),
+                                    "Variant": item.get("Variant", "Wild-type"),
+                                    "Substrate": item.get("Substrate", "N/A"),
+                                    "Km_Value": item.get("Km_Value", "N/A"),
+                                    "Km_Unit": item.get("Km_Unit", "N/A"),
+                                    "Vmax_Value": item.get("Vmax_Value", "N/A"),
+                                    "Vmax_Unit": item.get("Vmax_Unit", "N/A"),
+                                    "Kcat_Value": item.get("Kcat_Value", "N/A"),
+                                    "Kcat_Unit": item.get("Kcat_Unit", "N/A"),
+                                    "Kcat_Km": item.get("Kcat_Km", "N/A"),
+                                    "pH": item.get("pH", "N/A"),
+                                    "Temperature_C": item.get("Temperature_C", "N/A"),
+                                    "Search_Category_Matched": matched_cats,
+                                    "Year": yr,
+                                    "DOI_Link": link,
+                                    "Paper_Title": title,
+                                    "Exact_Quote": item.get("Exact_Quote", "N/A")
+                                })
+                                rec_idx += 1
 
                     if api_errors and not k_rows:
                         st.warning(f"⚠️ AI API Notice: {api_errors[0]}")
@@ -843,6 +912,7 @@ with tab_search:
                     df_k = pd.DataFrame(k_rows, columns=KINETICS_COLS)
                     if not df_k.empty:
                         df_k = df_k.sort_values(by="Year", ascending=ascending, key=lambda x: pd.to_numeric(x, errors="coerce"))
+                        df_k["Record_ID"] = [f"{enz}_{n:03d}" for n in range(1, len(df_k) + 1)]
 
                     df_p = pd.DataFrame(p_rows)
                     if not df_p.empty:
@@ -857,21 +927,46 @@ with tab_search:
                     ])
 
                     save_to_db(enz, df_k, df_p, df_pr)
-                    status.update(label=f"✅ **{enz} Done** — Extracted **{len(df_k)}** Km/Vmax/kcat values from {total_p} papers.", state="complete", expanded=False)
+                    status.update(label=f"✅ **{enz} Ready** — Extracted **{len(df_k)}** Km/Vmax/kcat records from {total_p} papers.", state="complete", expanded=False)
 
-    # Persistent Export Center
+    # ---------------------------------------------------------
+    # HI-TECH EXPORT VAULT (INSTANT DOWNLOADS + LIVE FILTER)
+    # ---------------------------------------------------------
     saved = load_from_db()
     if saved:
-        st.divider()
-        st.markdown("### 📥 Dataset Export Center (CSV, 3-Sheet Excel & Master ZIP)")
+        st.markdown("""
+        <div class="export-vault">
+            <div class="vault-header">
+                <div class="vault-title">⚡ Hi-Tech Instant Export Vault</div>
+                <div class="vault-badge">Pre-Cached Zero-Latency Downloads</div>
+            </div>
+            <p style="color:#94a3b8; font-size:0.84rem; margin:0;">
+                All files are pre-compiled in memory and persisted in SQLite. Download single formats (CSV, Excel, JSON) or the entire multi-enzyme archive in 1 click.
+            </p>
+        </div>
+        """, unsafe_allow_html=True)
 
-        st.download_button(
-            label="🗜️ Download Complete Archive (All Enzymes × CSV + PRISMA + 3-Sheet Excel ZIP)",
-            data=build_zip_archive(saved),
-            file_name="BioKinetix_Km_Vmax_kcat_Complete_Archive.zip",
-            mime="application/zip",
-            use_container_width=True
-        )
+        # Master Combined Downloads
+        all_k_list = [d["kinetics"] for d in saved.values() if not d["kinetics"].empty]
+        m_col1, m_col2 = st.columns(2)
+        with m_col1:
+            st.download_button(
+                label="🗜️ Download COMPLETE ARCHIVE (All Enzymes × CSV + JSON + 3-Sheet Excel ZIP)",
+                data=build_zip_archive(saved),
+                file_name="BioKinetix_HiTech_Complete_Archive.zip",
+                mime="application/zip",
+                use_container_width=True
+            )
+        with m_col2:
+            if all_k_list:
+                combined_df = pd.concat(all_k_list, ignore_index=True)
+                st.download_button(
+                    label=f"📦 Download COMBINED MASTER CSV ({len(combined_df)} Total Kinetic Rows)",
+                    data=generate_csv_bytes(combined_df),
+                    file_name="Catharanthus_TIA_Master_Km_Vmax_kcat.csv",
+                    mime="text/csv",
+                    use_container_width=True
+                )
 
         tabs = st.tabs([f"🧪 {enz} ({len(d['kinetics'])} values)" for enz, d in saved.items()])
         for tab, (enz, d) in zip(tabs, saved.items()):
@@ -879,47 +974,77 @@ with tab_search:
                 df_k = d["kinetics"]
                 df_p = d["papers"]
                 df_pr = d["prisma"]
-                st.caption(f"🕒 Saved in SQLite Master DB: {d.get('updated_at', 'Active')}")
+                st.caption(f"🕒 Cached & Saved: {d.get('updated_at', 'Active')}")
 
-                m1, m2, m3 = st.columns(3)
-                m1.metric("Km/Vmax/kcat Rows", len(df_k))
-                m2.metric("Kinetics Papers Screened", len(df_p))
+                # Live Filter Bar before downloading
+                f1, f2 = st.columns([2, 1])
+                with f1:
+                    search_filter = st.text_input(
+                        f"🔍 Instant Filter ({enz} — Organism, Substrate, or Quote)",
+                        placeholder="Type e.g. Catharanthus, Strictosidine, Tabersonine...",
+                        key=f"flt_{enz}"
+                    )
+                with f2:
+                    only_with_km = st.checkbox("Only rows with numeric Km", value=False, key=f"kmchk_{enz}")
+
+                df_view = df_k.copy()
+                if not df_view.empty:
+                    if search_filter.strip():
+                        mask = df_view.astype(str).apply(lambda col: col.str.contains(search_filter.strip(), case=False, na=False)).any(axis=1)
+                        df_view = df_view[mask]
+                    if only_with_km:
+                        df_view = df_view[df_view["Km_Value"].astype(str).str.upper() != "N/A"]
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Filtered Kinetic Rows", len(df_view))
+                m2.metric("Total Enzyme Rows", len(df_k))
+                m3.metric("Papers Screened", len(df_p))
                 cro_hits = len(df_k[df_k["Organism"].str.contains("Catharanthus", case=False, na=False)]) if not df_k.empty else 0
-                m3.metric("Catharanthus roseus Rows", cro_hits)
+                m4.metric("C. roseus Records", cro_hits)
 
-                c1, c2, c3 = st.columns(3)
-                with c1:
+                # 4 Fast Export Buttons per Enzyme
+                b1, b2, b3, b4 = st.columns(4)
+                with b1:
                     st.download_button(
-                        label=f"⬇️ {enz}_Km_Vmax_kcat.csv",
-                        data=df_k.to_csv(index=False, encoding="utf-8-sig"),
+                        label=f"⚡ {enz}_Filtered.csv ({len(df_view)})",
+                        data=generate_csv_bytes(df_view),
                         file_name=f"{enz}_Km_Vmax_kcat.csv",
                         mime="text/csv",
                         key=f"csv_{enz}",
                         use_container_width=True
                     )
-                with c2:
+                with b2:
                     st.download_button(
-                        label=f"⬇️ {enz}_Screened_Papers.csv",
-                        data=df_p.to_csv(index=False, encoding="utf-8-sig"),
-                        file_name=f"{enz}_Screened_Papers.csv",
-                        mime="text/csv",
-                        key=f"pap_{enz}",
-                        use_container_width=True
-                    )
-                with c3:
-                    st.download_button(
-                        label=f"⬇️ {enz}_Complete_3Sheet.xlsx",
-                        data=build_3sheet_excel(df_k, df_p, df_pr),
+                        label=f"📊 {enz}_3Sheet.xlsx",
+                        data=build_3sheet_excel_cached(df_view, df_p, df_pr),
                         file_name=f"{enz}_Km_Vmax_kcat.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         key=f"xlsx_{enz}",
                         use_container_width=True
                     )
+                with b3:
+                    st.download_button(
+                        label=f"🧬 {enz}_API_Data.json",
+                        data=generate_json_bytes(df_view),
+                        file_name=f"{enz}_Km_Vmax_kcat.json",
+                        mime="application/json",
+                        key=f"json_{enz}",
+                        use_container_width=True
+                    )
+                with b4:
+                    st.download_button(
+                        label=f"📚 {enz}_Papers_Log.csv",
+                        data=generate_csv_bytes(df_p),
+                        file_name=f"{enz}_Screened_Papers.csv",
+                        mime="text/csv",
+                        key=f"pap_{enz}",
+                        use_container_width=True
+                    )
 
-                if not df_k.empty:
-                    st.dataframe(df_k, use_container_width=True, hide_index=True)
+                if not df_view.empty:
+                    st.dataframe(df_view, use_container_width=True, hide_index=True)
                 else:
-                    st.info(f"No open-access Km/Vmax/kcat values found for {enz}. Check paywalled DOIs below and upload PDF in Tab 2.")
+                    st.info(f"No matching open-access Km/Vmax/kcat values for {enz}. Check paywalled DOIs below and upload PDF in Tab 2.")
 
                 with st.expander(f"📚 Screened Kinetics Papers ({len(df_p)} Papers — Check Paywalled DOIs)"):
                     st.dataframe(df_p, use_container_width=True, hide_index=True)
@@ -937,8 +1062,7 @@ with tab_pdf:
         if not api_key:
             st.error("❌ Gemini API Key missing.")
         else:
-            client = genai.Client(api_key=api_key)
-            active_models = get_available_gemini_models(client)
+            active_models = get_available_gemini_models_cached(api_key)
             cfg = ENZYME_CONFIGS[pdf_enz]
             existing = load_from_db().get(pdf_enz, {
                 "kinetics": pd.DataFrame(columns=KINETICS_COLS),
@@ -956,7 +1080,7 @@ with tab_pdf:
                     reader = PdfReader(f)
                     txt = "\n".join([f"[Page {i+1}] " + (pg.extract_text() or "") for i, pg in enumerate(reader.pages[:35])])
                     smart_pdf = extract_kinetic_windows(txt)
-                    items, err = extract_km_vmax_kcat_ai(client, active_models, pdf_enz, cfg["full_name"], f.name, "PDF Upload", smart_pdf)
+                    items, err = extract_km_vmax_kcat_ai(api_key, active_models, pdf_enz, cfg["full_name"], f.name, "PDF Upload", smart_pdf)
                     if err:
                         st.error(f"API Error: {err}")
                     for it in items:
@@ -1031,21 +1155,21 @@ with tab_analytics:
                     st.dataframe(d["prisma"], use_container_width=True, hide_index=True)
 
 # ---------------------------------------------------------
-# 8. ENTERPRISE MULTI-COLUMN FOOTER
+# 9. ENTERPRISE MULTI-COLUMN FOOTER
 # ---------------------------------------------------------
 st.markdown("""
 <div class="site-footer">
     <div class="footer-grid">
         <div class="footer-col">
-            <h5>🧬 BioKinetix AI • SGD-KinMine Pro</h5>
+            <h5>🧬 BioKinetix AI • Turbo Export Edition</h5>
             <p>PhD-grade computational biochemistry curation portal for <i>Catharanthus roseus</i> Terpenoid Indole Alkaloid (TIA) pathway enzyme kinetics.</p>
         </div>
         <div class="footer-col">
-            <h5>📚 8-Category Federated Search</h5>
+            <h5>⚡ High-Speed Architecture</h5>
             <ul>
-                <li>• Enzyme-specific, Km, kcat &amp; Vmax Queries</li>
-                <li>• Turnover Number &amp; Michaelis Constant Terms</li>
-                <li>• Europe PMC Full-Text XML + Unpaywall OA PDFs</li>
+                <li>• Multi-Threaded Parallel PDF &amp; XML Extraction</li>
+                <li>• 8-Category Kinetic Terminology Discovery</li>
+                <li>• Pre-Cached Zero-Latency CSV, Excel &amp; ZIP Exports</li>
                 <li>• BRENDA Export Harmonizer</li>
             </ul>
         </div>
@@ -1055,7 +1179,7 @@ st.markdown("""
                 <li>• Auto-Discovered Live AI Models (Zero 404 Errors)</li>
                 <li>• Verbatim Source Quotes &amp; DOI Links</li>
                 <li>• Refresh-Safe SQLite Storage</li>
-                <li>• 3-Sheet Excel &amp; Master ZIP Exports</li>
+                <li>• Live Search &amp; Subset Export Filtering</li>
             </ul>
         </div>
     </div>
